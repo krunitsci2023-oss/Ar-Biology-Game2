@@ -1,0 +1,1028 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>มหากาพย์เคมีในสิ่งมีชีวิต</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600;800&family=Inter:wght@400;700&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <!-- Tone.js (สำหรับระบบเสียง) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <!-- html2canvas (สำหรับดาวน์โหลดสรุปผล) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Kanit', sans-serif;
+            background: linear-gradient(135deg, #0f2027, #203a43, #2c5364);
+            color: white;
+            overflow: hidden;
+            touch-action: none; /* Prevent scroll on touch */
+        }
+        
+        .glass {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+        }
+
+        .glass-dark {
+            background: rgba(0, 0, 0, 0.5);
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
+        }
+
+        /* Animations */
+        @keyframes popIn {
+            0% { transform: scale(0.9); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop { animation: popIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+
+        @keyframes pulseGlow {
+            0% { box-shadow: 0 0 10px rgba(59, 130, 246, 0.5); }
+            50% { box-shadow: 0 0 25px rgba(59, 130, 246, 0.8); }
+            100% { box-shadow: 0 0 10px rgba(59, 130, 246, 0.5); }
+        }
+        .active-glow { animation: pulseGlow 2s infinite; border-color: rgba(59, 130, 246, 0.8); }
+
+        /* Progress Bar for Hand Hold */
+        .hold-progress-container {
+            width: 100%; height: 6px; background: rgba(255,255,255,0.2);
+            border-radius: 10px; margin-top: 10px; overflow: hidden;
+        }
+        .hold-progress-bar {
+            height: 100%; width: 0%; background: #4ade80; transition: width 0.1s linear;
+        }
+
+        /* UI overlay layer */
+        #ui-layer { position: relative; z-index: 10; width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+        
+        /* Camera Background */
+        #canvas-bg {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            object-fit: cover; z-index: 0; opacity: 0.4; filter: blur(4px);
+        }
+
+        /* Safe Zone */
+        #safe-zone {
+            position: absolute; bottom: 0; left: 0; width: 100%; height: 120px;
+            background: linear-gradient(to top, rgba(74, 222, 128, 0.3), transparent);
+            border-top: 2px dashed rgba(74, 222, 128, 0.5);
+            z-index: 5; display: flex; justify-content: center; align-items: flex-end; padding-bottom: 20px;
+            transition: all 0.3s;
+        }
+        #safe-zone.active { background: linear-gradient(to top, rgba(74, 222, 128, 0.6), transparent); }
+
+        /* Hand Cursor Feedback */
+        #hand-cursor {
+            position: absolute; width: 40px; height: 40px; border-radius: 50%;
+            border: 3px solid white; background: rgba(59, 130, 246, 0.5);
+            transform: translate(-50%, -50%); z-index: 50; pointer-events: none; display: none;
+            transition: width 0.2s, height 0.2s;
+        }
+
+        /* Utilities */
+        .hidden { display: none !important; }
+        .correct-ans { background-color: rgba(34, 197, 94, 0.8) !important; border-color: #22c55e !important; }
+        .wrong-ans { background-color: rgba(239, 68, 68, 0.8) !important; border-color: #ef4444 !important; }
+    </style>
+</head>
+<body>
+
+    <!-- Video and Canvas for MediaPipe -->
+    <video id="input_video" class="hidden" playsinline></video>
+    <canvas id="canvas-bg"></canvas>
+
+    <!-- Hand Cursor -->
+    <div id="hand-cursor">
+        <div id="hand-timer-ring" style="position:absolute; bottom:-10px; left:0; width:100%; height:4px; background:white; width:0%;"></div>
+    </div>
+
+    <!-- Safe Zone -->
+    <div id="safe-zone">
+        <span class="text-green-300 font-bold tracking-wider text-xl drop-shadow-md">
+            <i class="fa-solid fa-shield-halved mr-2"></i> SAFE ZONE (พักมือที่นี่)
+        </span>
+    </div>
+
+    <!-- UI Container -->
+    <div id="ui-layer">
+        
+        <!-- Top Dashboard (Gamification & Timer) -->
+        <div id="top-dashboard" class="w-full p-4 flex justify-between items-center glass rounded-b-2xl hidden">
+            <div class="flex space-x-6">
+                <div class="flex items-center space-x-2 text-yellow-400">
+                    <i class="fa-solid fa-star text-2xl"></i>
+                    <div>
+                        <div class="text-xs text-gray-300">XP / SCORE</div>
+                        <div class="font-bold text-xl" id="dash-score">0</div>
+                    </div>
+                </div>
+                <div class="flex items-center space-x-2 text-orange-400">
+                    <i class="fa-solid fa-fire text-2xl"></i>
+                    <div>
+                        <div class="text-xs text-gray-300">COMBO</div>
+                        <div class="font-bold text-xl" id="dash-combo">x0</div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="flex items-center space-x-4">
+                <div class="text-center">
+                    <div class="text-xs text-gray-300">ความยาก</div>
+                    <div class="font-bold text-blue-300" id="dash-diff">Medium</div>
+                </div>
+                <div class="glass p-2 px-6 rounded-full flex items-center space-x-2 border-red-400/50">
+                    <i class="fa-solid fa-clock text-red-400 animate-pulse"></i>
+                    <span class="font-bold text-2xl" id="dash-timer">60</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- SCREEN 1: START -->
+        <div id="screen-start" class="flex-1 flex flex-col justify-center items-center p-4">
+            <div class="glass-dark p-8 md:p-12 rounded-3xl text-center max-w-3xl animate-pop w-full relative">
+                <!-- Sound Toggle Hint -->
+                <button onclick="initSound()" class="absolute top-4 right-4 text-gray-400 hover:text-white" title="เปิดระบบเสียง">
+                    <i class="fa-solid fa-volume-high"></i>
+                </button>
+
+                <span class="inline-block py-1 px-4 rounded-full bg-blue-500/30 text-blue-300 font-bold text-sm mb-4 border border-blue-400/50" id="topic-badge">
+                    ชีววิทยา | ม.4
+                </span>
+                <h1 class="text-4xl md:text-6xl font-black mb-4 text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-blue-500 to-purple-500" id="title-text">
+                    มหากาพย์เคมีในสิ่งมีชีวิต
+                </h1>
+                <p class="text-gray-300 text-lg mb-8 leading-relaxed" id="desc-text">
+                    ทบทวนความรู้องค์ประกอบทางเคมีของเซลล์ อะตอม ธาตุ และสารประกอบ
+                </p>
+                
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8 text-sm">
+                    <div class="glass p-3 rounded-xl flex flex-col items-center">
+                        <i class="fa-solid fa-hand-fist text-3xl text-blue-400 mb-2"></i>
+                        <span>กำปั้น = เริ่ม/ยืนยัน</span>
+                    </div>
+                    <div class="glass p-3 rounded-xl flex flex-col items-center">
+                        <i class="fa-solid fa-hand-pointer text-3xl text-green-400 mb-2"></i>
+                        <span>1-4 นิ้ว = เลือกตอบ</span>
+                    </div>
+                    <div class="glass p-3 rounded-xl flex flex-col items-center">
+                        <i class="fa-solid fa-shield-heart text-3xl text-pink-400 mb-2"></i>
+                        <span>ด้านล่าง = Safe Zone</span>
+                    </div>
+                    <div class="glass p-3 rounded-xl flex flex-col items-center">
+                        <i class="fa-solid fa-clock text-3xl text-red-400 mb-2"></i>
+                        <span>จับเวลา = ท้าทาย</span>
+                    </div>
+                </div>
+
+                <div class="p-4 bg-blue-900/40 rounded-2xl border border-blue-500/30 inline-block w-full md:w-auto">
+                    <p class="text-xl font-bold animate-pulse text-white mb-2">
+                        <i class="fa-solid fa-camera mr-2"></i> ชูกำปั้นค้างไว้เพื่อเริ่มเกม
+                    </p>
+                    <button onclick="initSound(); changeScreen('set')" class="px-8 py-3 bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 rounded-full font-bold transition shadow-lg w-full md:w-auto">
+                        <i class="fa-solid fa-computer-mouse mr-2"></i> ใช้เมาส์คลิกเริ่มเกม
+                    </button>
+                </div>
+                
+                <div id="camera-loading" class="mt-6 text-yellow-400 font-bold hidden">
+                    <i class="fa-solid fa-spinner fa-spin mr-2"></i> กำลังเชื่อมต่อกล้อง...
+                </div>
+                <div id="camera-error" class="mt-6 text-red-400 font-bold hidden bg-red-900/40 p-4 rounded-xl border border-red-500/50">
+                    <i class="fa-solid fa-triangle-exclamation mr-2"></i> ไม่สามารถเข้าถึงกล้องได้<br>
+                    <span class="text-sm font-normal text-gray-300">กรุณาอนุญาตการเข้าถึงกล้อง หรือใช้ปุ่มคลิกเพื่อเล่นแทน</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- SCREEN 1.5: SET SELECTION -->
+        <div id="screen-set" class="hidden flex-1 flex flex-col justify-center items-center p-4">
+            <div class="glass-dark p-8 rounded-3xl text-center max-w-4xl animate-pop w-full">
+                <h2 class="text-4xl font-black mb-6 text-white">เลือกชุดแบบทดสอบ</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- ชุด 1-4 สร้างด้วย JS ตาม GAME_CONFIG ด้านล่าง -->
+                    <div class="option-card glass p-6 rounded-2xl flex flex-col items-center cursor-pointer border-2 border-transparent hover:border-blue-400 transition" id="set-1" onclick="selectSet(1)">
+                        <div class="text-blue-400 text-4xl mb-2"><i class="fa-solid fa-1"></i></div>
+                        <h3 class="text-xl font-bold">ชุดที่ 1: ภาพรวมองค์ประกอบ</h3>
+                        <div class="mt-2 text-sm bg-white/10 px-4 py-1 rounded-full">ชู 1 นิ้ว</div>
+                        <div class="hold-progress-container"><div class="hold-progress-bar" id="prog-set-1"></div></div>
+                    </div>
+                    <div class="option-card glass p-6 rounded-2xl flex flex-col items-center cursor-pointer border-2 border-transparent hover:border-green-400 transition" id="set-2" onclick="selectSet(2)">
+                        <div class="text-green-400 text-4xl mb-2"><i class="fa-solid fa-2"></i></div>
+                        <h3 class="text-xl font-bold">ชุดที่ 2: อะตอมและธาตุ</h3>
+                        <div class="mt-2 text-sm bg-white/10 px-4 py-1 rounded-full">ชู 2 นิ้ว</div>
+                        <div class="hold-progress-container"><div class="hold-progress-bar" id="prog-set-2"></div></div>
+                    </div>
+                    <div class="option-card glass p-6 rounded-2xl flex flex-col items-center cursor-pointer border-2 border-transparent hover:border-yellow-400 transition" id="set-3" onclick="selectSet(3)">
+                        <div class="text-yellow-400 text-4xl mb-2"><i class="fa-solid fa-3"></i></div>
+                        <h3 class="text-xl font-bold">ชุดที่ 3: พันธะและโมเลกุล</h3>
+                        <div class="mt-2 text-sm bg-white/10 px-4 py-1 rounded-full">ชู 3 นิ้ว</div>
+                        <div class="hold-progress-container"><div class="hold-progress-bar" id="prog-set-3"></div></div>
+                    </div>
+                    <div class="option-card glass p-6 rounded-2xl flex flex-col items-center cursor-pointer border-2 border-transparent hover:border-red-400 transition" id="set-4" onclick="selectSet(4)">
+                        <div class="text-red-400 text-4xl mb-2"><i class="fa-solid fa-4"></i></div>
+                        <h3 class="text-xl font-bold">ชุดที่ 4: ความรู้ประยุกต์</h3>
+                        <div class="mt-2 text-sm bg-white/10 px-4 py-1 rounded-full">ชู 4 นิ้ว</div>
+                        <div class="hold-progress-container"><div class="hold-progress-bar" id="prog-set-4"></div></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- SCREEN 2: DIFFICULTY -->
+        <div id="screen-difficulty" class="hidden flex-1 flex flex-col justify-center items-center p-4">
+            <div class="glass-dark p-8 rounded-3xl text-center max-w-4xl animate-pop w-full">
+                <h2 class="text-4xl font-black mb-6 text-white">เลือกระดับความยาก</h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div class="option-card glass p-6 rounded-2xl flex flex-col items-center cursor-pointer hover:bg-white/10" id="diff-1" onclick="selectDiff('easy')">
+                        <i class="fa-solid fa-face-smile text-5xl text-green-400 mb-4"></i>
+                        <h3 class="text-2xl font-bold text-green-400">Easy</h3>
+                        <ul class="text-sm text-gray-300 mt-2 space-y-1">
+                            <li><i class="fa-solid fa-check text-green-500"></i> ตัวเลือก 2 ข้อ</li>
+                            <li><i class="fa-solid fa-check text-green-500"></i> 90 วินาที/ข้อ</li>
+                            <li><i class="fa-solid fa-check text-green-500"></i> มีคำใบ้</li>
+                        </ul>
+                        <div class="mt-4 font-bold bg-white/10 px-4 py-1 rounded-full">ชู 1 นิ้ว</div>
+                        <div class="hold-progress-container"><div class="hold-progress-bar" id="prog-diff-1"></div></div>
+                    </div>
+                    <div class="option-card glass p-6 rounded-2xl flex flex-col items-center cursor-pointer hover:bg-white/10" id="diff-2" onclick="selectDiff('medium')">
+                        <i class="fa-solid fa-face-meh text-5xl text-yellow-400 mb-4"></i>
+                        <h3 class="text-2xl font-bold text-yellow-400">Medium</h3>
+                        <ul class="text-sm text-gray-300 mt-2 space-y-1">
+                            <li><i class="fa-solid fa-check text-yellow-500"></i> ตัวเลือก 4 ข้อ</li>
+                            <li><i class="fa-solid fa-check text-yellow-500"></i> 60 วินาที/ข้อ</li>
+                            <li><i class="fa-solid fa-check text-yellow-500"></i> x1.2 คะแนน</li>
+                        </ul>
+                        <div class="mt-4 font-bold bg-white/10 px-4 py-1 rounded-full">ชู 2 นิ้ว</div>
+                        <div class="hold-progress-container"><div class="hold-progress-bar" id="prog-diff-2"></div></div>
+                    </div>
+                    <div class="option-card glass p-6 rounded-2xl flex flex-col items-center cursor-pointer hover:bg-white/10" id="diff-3" onclick="selectDiff('hard')">
+                        <i class="fa-solid fa-face-dizzy text-5xl text-red-400 mb-4"></i>
+                        <h3 class="text-2xl font-bold text-red-400">Hard</h3>
+                        <ul class="text-sm text-gray-300 mt-2 space-y-1">
+                            <li><i class="fa-solid fa-check text-red-500"></i> ตัวเลือก 4 ข้อ</li>
+                            <li><i class="fa-solid fa-check text-red-500"></i> 30 วินาที/ข้อ</li>
+                            <li><i class="fa-solid fa-check text-red-500"></i> x2.0 คะแนน</li>
+                        </ul>
+                        <div class="mt-4 font-bold bg-white/10 px-4 py-1 rounded-full">ชู 3 นิ้ว</div>
+                        <div class="hold-progress-container"><div class="hold-progress-bar" id="prog-diff-3"></div></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- SCREEN 3: GAME -->
+        <div id="screen-game" class="hidden flex-1 flex flex-col justify-start items-center p-4 pb-24 overflow-y-auto w-full">
+            <div class="w-full max-w-5xl flex flex-col space-y-4 relative z-10">
+                
+                <!-- Progress -->
+                <div class="flex justify-between items-center text-sm font-bold text-blue-300 bg-blue-900/50 px-4 py-2 rounded-full border border-blue-500/30">
+                    <span>ข้อที่ <span id="current-q-num" class="text-white text-lg">1</span> / 10</span>
+                    <span id="game-hint-btn" class="hidden text-yellow-400 bg-yellow-900/50 px-3 py-1 rounded-full cursor-help">
+                        <i class="fa-regular fa-lightbulb"></i> คำใบ้เปิดอยู่
+                    </span>
+                </div>
+
+                <!-- Question Box -->
+                <div class="glass-dark p-6 md:p-10 rounded-3xl text-center shadow-2xl relative border-t-4 border-t-blue-500">
+                    <h2 class="text-2xl md:text-4xl font-bold leading-tight" id="question-text">
+                        กำลังโหลดคำถาม...
+                    </h2>
+                    <div id="hint-text" class="text-yellow-300 text-sm mt-4 hidden bg-yellow-900/40 p-2 rounded-lg inline-block"></div>
+                </div>
+
+                <!-- Options -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4" id="options-container">
+                    <!-- Options injected here via JS -->
+                </div>
+            </div>
+        </div>
+
+        <!-- SCREEN 4: SUMMARY -->
+        <div id="screen-summary" class="hidden flex-1 flex flex-col justify-center items-center p-4 overflow-y-auto">
+            <div id="summary-card" class="glass-dark p-8 md:p-12 rounded-3xl text-center max-w-4xl animate-pop w-full shadow-2xl border border-white/20 relative">
+                
+                <h2 class="text-4xl md:text-5xl font-black mb-2 text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-orange-500">
+                    สรุปผลภารกิจ!
+                </h2>
+                <p class="text-gray-300 mb-8" id="summary-subtitle">มหากาพย์เคมีในสิ่งมีชีวิต</p>
+
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+                    <div class="glass p-4 rounded-2xl flex flex-col items-center">
+                        <i class="fa-solid fa-star text-3xl text-yellow-400 mb-2"></i>
+                        <span class="text-sm text-gray-400">XP รวม</span>
+                        <span class="text-2xl font-bold" id="sum-xp">0</span>
+                    </div>
+                    <div class="glass p-4 rounded-2xl flex flex-col items-center">
+                        <i class="fa-solid fa-bullseye text-3xl text-green-400 mb-2"></i>
+                        <span class="text-sm text-gray-400">ความแม่นยำ</span>
+                        <span class="text-2xl font-bold" id="sum-acc">0%</span>
+                    </div>
+                    <div class="glass p-4 rounded-2xl flex flex-col items-center">
+                        <i class="fa-solid fa-fire text-3xl text-orange-400 mb-2"></i>
+                        <span class="text-sm text-gray-400">Max Combo</span>
+                        <span class="text-2xl font-bold" id="sum-combo">0</span>
+                    </div>
+                    <div class="glass p-4 rounded-2xl flex flex-col items-center">
+                        <i class="fa-solid fa-stopwatch text-3xl text-blue-400 mb-2"></i>
+                        <span class="text-sm text-gray-400">เวลาที่ใช้</span>
+                        <span class="text-2xl font-bold" id="sum-time">0s</span>
+                    </div>
+                </div>
+
+                <div class="flex justify-center space-x-8 mb-8">
+                    <div class="text-center">
+                        <div class="text-4xl text-green-400 font-black" id="sum-correct">0</div>
+                        <div class="text-gray-400">ตอบถูก</div>
+                    </div>
+                    <div class="text-center">
+                        <div class="text-4xl text-red-400 font-black" id="sum-wrong">0</div>
+                        <div class="text-gray-400">ตอบผิด</div>
+                    </div>
+                </div>
+
+                <div class="mb-8" id="badges-container">
+                    <h4 class="text-sm text-gray-400 mb-3">เหรียญรางวัลที่ได้รับ</h4>
+                    <div class="flex justify-center gap-4 flex-wrap" id="badges-list">
+                        <!-- Badges JS -->
+                    </div>
+                </div>
+
+                <div class="flex flex-col md:flex-row justify-center gap-4">
+                    <button onclick="downloadSummary()" class="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 rounded-full font-bold transition flex items-center justify-center">
+                        <i class="fa-solid fa-download mr-2"></i> บันทึกผลเป็นรูปภาพ
+                    </button>
+                    <button onclick="location.reload()" class="px-6 py-3 bg-blue-600 hover:bg-blue-500 rounded-full font-bold transition flex items-center justify-center">
+                        <i class="fa-solid fa-rotate-right mr-2"></i> เล่นอีกครั้ง
+                    </button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // =========================================================
+        // CONFIGURATION: แก้ไขข้อมูลวิชา และคำถาม 4 ชุด ได้ที่นี่
+        // =========================================================
+        const GAME_CONFIG = {
+            subject: "ชีววิทยา",
+            grade: "ระดับชั้น ม.4",
+            topic: "มหากาพย์เคมีในสิ่งมีชีวิต",
+            description: "ทบทวนเรื่อง อะตอม ธาตุ สารประกอบ และพันธะเคมีที่เป็นพื้นฐานของสิ่งมีชีวิต",
+            totalQuestions: 10,
+            
+            // Database คำถาม 4 ชุด (ชุดละ 10 ข้อ)
+            questionSets: {
+                1: [
+                    { q: "อะตอมประกอบด้วยอนุภาคใดบ้างที่อยู่รวมกันภายในนิวเคลียส?", options: ["โปรตอน และ อิเล็กตรอน", "โปรตอน และ นิวตรอน", "นิวตรอน และ อิเล็กตรอน", "โปรตอน นิวตรอน และ อิเล็กตรอน"], answerIndex: 1, hint: "ประจุบวกและไม่มีประจุรวมกันตรงกลาง" },
+                    { q: "ตัวเลขที่แสดงจำนวน 'โปรตอน' ในอะตอม เรียกว่าอะไร?", options: ["เลขมวล (Mass number)", "เวเลนซ์อิเล็กตรอน", "เลขอะตอม (Atomic number)", "ประจุไฟฟ้าสุทธิ"], answerIndex: 2, hint: "บ่งบอกชนิดของธาตุ" },
+                    { q: "ธาตุใดต่อไปนี้ เป็นองค์ประกอบหลักที่พบมากถึง 96% ในสิ่งมีชีวิต?", options: ["คาร์บอน, ออกซิเจน, ไฮโดรเจน", "ไนโตรเจน, ฟอสฟอรัส, ซัลเฟอร์", "แคลเซียม, โซเดียม, โพแทสเซียม", "เหล็ก, สังกะสี, แมกนีเซียม"], answerIndex: 0, hint: "สร้างมาจากน้ำและ CO2 เป็นหลัก" },
+                    { q: "พืชได้รับ 'คาร์บอน' เพื่อนำมาสร้างเป็นน้ำตาลผ่านกระบวนการใด?", options: ["การดูดซึมแร่ธาตุ", "การสังเคราะห์ด้วยแสง", "การหายใจระดับเซลล์", "การคายน้ำ"], answerIndex: 1, hint: "ใช้แสงแดดและ CO2" },
+                    { q: "ธาตุใดเป็นองค์ประกอบสำคัญของ 'คลอโรฟิลล์' กรดอะมิโน และกรดนิวคลีอิก?", options: ["ฟอสฟอรัส", "ไนโตรเจน", "เหล็ก", "แคลเซียม"], answerIndex: 1, hint: "ธาตุสารอาหารหลักที่มีประมาณ 3.6%" },
+                    { q: "หากร่างกายมนุษย์ขาดธาตุ 'เหล็ก' จะส่งผลกระทบต่อส่วนประกอบใดมากที่สุด?", options: ["ฮีโมโกลบินในเม็ดเลือดแดง", "ฟอสโฟลิพิดเยื่อหุ้มเซลล์", "กระดูกและฟัน", "กรดนิวคลีอิก"], answerIndex: 0, hint: "เกี่ยวข้องกับการลำเลียงออกซิเจน" },
+                    { q: "โมเลกุลที่ประกอบด้วยอะตอม 'ต่างชนิดกัน' สร้างพันธะเคมีร่วมกัน เรียกว่าอะไร?", options: ["ธาตุ (Element)", "ไอออน (Ion)", "สารประกอบ (Compound)", "เวเลนซ์อิเล็กตรอน"], answerIndex: 2, hint: "เช่น คาร์บอนไดออกไซด์ (CO2) หรือ น้ำ (H2O)" },
+                    { q: "การยึดเหนี่ยวระหว่างอะตอมโดยการ 'ใช้เวเลนซ์อิเล็กตรอนร่วมกัน' เกิดเป็นพันธะชนิดใด?", options: ["พันธะไอออนิก", "พันธะโควาเลนต์", "พันธะไฮโดรเจน", "พันธะโลหะ"], answerIndex: 1, hint: "Co = ร่วม, Valent = เวเลนซ์อิเล็กตรอน" },
+                    { q: "ร่างกายของมนุษย์ประกอบด้วยสารใดในปริมาณร้อยละโดยน้ำหนักมากที่สุด?", options: ["โปรตีน (18%)", "ลิพิด (10%)", "คาร์โบไฮเดรต (5%)", "น้ำ (65%)"], answerIndex: 3, hint: "สารที่ละลายไอออนต่างๆ ในร่างกาย" },
+                    { q: "อิเล็กตรอนที่อยู่ในระดับพลังงานนอกสุดของอะตอม เรียกว่าอะไร?", options: ["โปรตอน", "นิวตรอน", "ไอออนบวก", "เวเลนซ์อิเล็กตรอน"], answerIndex: 3, hint: "เกี่ยวข้องกับการสร้างพันธะเคมี" }
+                ],
+                2: [
+                    { q: "ผลรวมของจำนวนโปรตอนกับนิวตรอนในอะตอม เรียกว่าอะไร?", options: ["เลขอะตอม", "เลขมวล", "ไอโซโทป", "เวเลนซ์อิเล็กตรอน"], answerIndex: 1, hint: "Mass number" },
+                    { q: "อะตอมที่เป็น 'กลางทางไฟฟ้า' จะต้องมีสิ่งใดเท่ากัน?", options: ["โปรตอน และ นิวตรอน", "นิวตรอน และ อิเล็กตรอน", "โปรตอน และ อิเล็กตรอน", "มวล และ ปริมาตร"], answerIndex: 2, hint: "ประจุบวกต้องเท่ากับประจุลบ" },
+                    { q: "จากการนำพืชมาเผาจนได้ถ่านสีดำ แสดงว่าพืชมีธาตุใดเป็นองค์ประกอบหลัก?", options: ["ออกซิเจน", "คาร์บอน", "ไนโตรเจน", "ฟอสฟอรัส"], answerIndex: 1, hint: "ธาตุพื้นฐานของสิ่งมีชีวิต" },
+                    { q: "แบคทีเรียและฟังไจมีบทบาทอย่างไรต่อวัฏจักรคาร์บอน?", options: ["สร้างอาหารด้วยการสังเคราะห์แสง", "ย่อยสลายซากพืชและซากสัตว์", "กักเก็บคาร์บอนเป็นเชื้อเพลิงฟอสซิล", "ดูดซับ CO2 จากบรรยากาศ"], answerIndex: 1, hint: "ผู้สลายสารอินทรีย์" },
+                    { q: "พืชเปลี่ยนคาร์บอนจากแก๊สคาร์บอนไดออกไซด์ ให้อยู่ในรูปของสิ่งใดเพื่อใช้เป็นพลังงาน?", options: ["โปรตีน", "กรดนิวคลีอิก", "น้ำตาล (คาร์โบไฮเดรต)", "ลิพิด (ไขมัน)"], answerIndex: 2, hint: "ผลผลิตจากการสังเคราะห์ด้วยแสง" },
+                    { q: "ธาตุใดต่อไปนี้จัดอยู่ในกลุ่มธาตุอาหารหลัก (Macronutrients) ของพืช?", options: ["คลอรีน", "สังกะสี", "โพแทสเซียม", "ทองแดง"], answerIndex: 2, hint: "พบประมาณ 0.2%" },
+                    { q: "ธาตุฟอสฟอรัส (P) เป็นองค์ประกอบสำคัญของสารใดในสิ่งมีชีวิต?", options: ["ฮีโมโกลบิน", "คลอโรฟิลล์", "ฟอสโฟลิพิด และ เอทีพี (ATP)", "กรดอะมิโน"], answerIndex: 2, hint: "เกี่ยวข้องกับเยื่อหุ้มเซลล์และพลังงาน" },
+                    { q: "แร่ธาตุส่วนใหญ่ที่พืชดูดซึมเข้าสู่รากมักอยู่ในรูปใด?", options: ["ไอออนที่ละลายน้ำ", "ก๊าซในดิน", "สารประกอบอินทรีย์ขนาดใหญ่", "ของแข็งผลึก"], answerIndex: 0, hint: "เช่น ไนเตรตไอออน (NO3-)" },
+                    { q: "สารใดเป็นองค์ประกอบในร่างกายมนุษย์มากเป็นอันดับสอง (18%) รองจากน้ำ?", options: ["โปรตีน", "ลิพิด", "คาร์โบไฮเดรต", "กรดนิวคลีอิก"], answerIndex: 0, hint: "สร้างกล้ามเนื้อและเอนไซม์" },
+                    { q: "ร่างกายมนุษย์ต้องการธาตุอาหารรองชนิดใด ประมาณวันละ 15 มิลลิกรัม?", options: ["โซเดียม", "โพแทสเซียม", "ไอโอดีน", "ธาตุเหล็ก"], answerIndex: 3, hint: "จำเป็นต่อเม็ดเลือดแดง" }
+                ],
+                3: [
+                    { q: "อนุภาคใดในอะตอมที่มี 'ประจุไฟฟ้าลบ'?", options: ["โปรตอน", "นิวตรอน", "อิเล็กตรอน", "นิวเคลียส"], answerIndex: 2, hint: "เคลื่อนที่อยู่รอบๆ นิวเคลียส" },
+                    { q: "เชื้อเพลิงฟอสซิล เช่น ถ่านหิน น้ำมันดิบ เกิดจากการสะสมของธาตุใดเป็นเวลานาน?", options: ["ออกซิเจน", "คาร์บอน", "ไฮโดรเจน", "ซัลเฟอร์"], answerIndex: 1, hint: "ซากพืชซากสัตว์ที่ทับถมกัน" },
+                    { q: "ธาตุที่เป็นองค์ประกอบหลัก (96%) ของพืช ธาตุใดมีสัดส่วนมากที่สุดถึง 45%?", options: ["ไนโตรเจน", "ฟอสฟอรัส", "ออกซิเจน (และคาร์บอน)", "ไฮโดรเจน"], answerIndex: 2, hint: "พบทั้งในน้ำและคาร์บอนไดออกไซด์" },
+                    { q: "ธาตุใดจัดอยู่ในกลุ่ม 'ธาตุอาหารรอง' (Micronutrients) ที่พบเพียง 0.4% ในพืช?", options: ["แคลเซียม", "สังกะสี", "แมกนีเซียม", "กำมะถัน"], answerIndex: 1, hint: "พืชต้องการน้อยแต่ขาดไม่ได้" },
+                    { q: "ไอออนใดต่อไปนี้ มีประจุไฟฟ้าต่างจากพวก?", options: ["โซเดียมไอออน (Na+)", "แคลเซียมไอออน (Ca2+)", "โพแทสเซียมไอออน (K+)", "ไนเตรตไอออน (NO3-)"], answerIndex: 3, hint: "เป็นไอออนลบเพียงตัวเดียวในตัวเลือก" },
+                    { q: "ร่างกายมนุษย์ต้องการธาตุโซเดียม (Na) ประมาณวันละเท่าใด?", options: ["15 มิลลิกรัม", "0.15 มิลลิกรัม", "2,400 มิลลิกรัม", "3,500 มิลลิกรัม"], answerIndex: 2, hint: "น้อยกว่าโพแทสเซียมเล็กน้อย" },
+                    { q: "อนุภาคที่ประกอบด้วยอะตอม 2 อะตอมขึ้นไป เกิดพันธะเคมีร่วมกัน เรียกว่าอะไร?", options: ["ธาตุ", "ไอออน", "โมเลกุล", "อิเล็กตรอน"], answerIndex: 2, hint: "อาจเป็นธาตุชนิดเดียวกันหรือต่างกันก็ได้" },
+                    { q: "การให้และรับเวเลนซ์อิเล็กตรอนระหว่างอะตอม เกิดเป็นพันธะชนิดใด?", options: ["พันธะโควาเลนต์", "พันธะไอออนิก", "พันธะไฮโดรเจน", "พันธะเปปไทด์"], answerIndex: 1, hint: "ยึดเหนี่ยวด้วยประจุไฟฟ้าบวกและลบ" },
+                    { q: "พันธะที่เกิดจากการยึดเหนี่ยวระหว่างโมเลกุล (เช่น การยึดเหนี่ยวระหว่างโมเลกุลของน้ำ) คือพันธะใด?", options: ["พันธะโควาเลนต์", "พันธะโลหะ", "พันธะไอออนิก", "พันธะไฮโดรเจน"], answerIndex: 3, hint: "เป็นแรงยึดเหนี่ยวระหว่างโมเลกุล" },
+                    { q: "ร่างกายมนุษย์มี ลิพิด (ไขมัน) เป็นส่วนประกอบประมาณร้อยละเท่าใดโดยน้ำหนัก?", options: ["65%", "18%", "10%", "5%"], answerIndex: 2, hint: "น้อยกว่าโปรตีนแตะมากกว่าคาร์โบไฮเดรต" }
+                ],
+                4: [
+                    { q: "นิวตรอน (Neutron) เป็นอนุภาคที่มีสมบัติทางไฟฟ้าอย่างไร?", options: ["มีประจุบวก", "มีประจุลบ", "ไม่มีประจุ (เป็นกลางทางไฟฟ้า)", "มีทั้งประจุบวกและลบ"], answerIndex: 2, hint: "อยู่รวมกับโปรตอนในนิวเคลียส" },
+                    { q: "สัตว์ได้รับธาตุ 'คาร์บอน' เข้าสู่ร่างกายด้วยวิธีใด?", options: ["ดูดซึมทางผิวหนัง", "หายใจเอาแก๊ส CO2 เข้าไป", "จากการกินสารอินทรีย์ชนิดต่างๆ", "สังเคราะห์ด้วยแสง"], answerIndex: 2, hint: "การบริโภคต่อกันเป็นทอดๆ" },
+                    { q: "เมื่อสิ่งมีชีวิตหายใจ จะปล่อยธาตุคาร์บอนออกสู่บรรยากาศในรูปใด?", options: ["แก๊สคาร์บอนมอนอกไซด์", "แก๊สคาร์บอนไดออกไซด์", "มีเทน", "คาร์บอนิก"], answerIndex: 1, hint: "ก๊าซเรือนกระจกที่พืชนำไปใช้ต่อ" },
+                    { q: "ธาตุอาหารหลักของพืชที่มีสัดส่วนประมาณ 1% คือธาตุใด?", options: ["ไนโตรเจน (N)", "ฟอสฟอรัส (P)", "กำมะถัน (S)", "โพแทสเซียม (K)"], answerIndex: 3, hint: "สัญลักษณ์ธาตุคือ K" },
+                    { q: "ไอออนใดที่จำเป็นต่อการทำงานของร่างกาย และอยู่ในกลุ่มแร่ธาตุที่ร่างกายต้องการมากที่สุดในแต่ละวัน (3,500 mg)?", options: ["แคลเซียมไอออน (Ca2+)", "โพแทสเซียมไอออน (K+)", "ธาตุเหล็ก (Fe)", "ไอโอดีน (I)"], answerIndex: 1, hint: "ทำหน้าที่คู่กับโซเดียม" },
+                    { q: "การบริโภคอาหารเพื่อให้ได้ธาตุไอโอดีน ร่างกายต้องการประมาณวันละเท่าใด?", options: ["0.15 มิลลิกรัม", "15 มิลลิกรัม", "2,400 มิลลิกรัม", "3,500 มิลลิกรัม"], answerIndex: 0, hint: "ต้องการในปริมาณน้อยมากๆ" },
+                    { q: "แก๊สออกซิเจน 1 โมเลกุล (O2) จัดเป็นสารประกอบ (Compound) หรือไม่ เพราะเหตุใด?", options: ["เป็น เพราะมีพันธะเคมี", "ไม่เป็น เพราะไม่มีคาร์บอน", "ไม่เป็น เพราะประกอบด้วยธาตุชนิดเดียวกัน", "เป็น เพราะเกิดจาก 2 อะตอม"], answerIndex: 2, hint: "สารประกอบต้องมีอะตอมต่างชนิดกัน" },
+                    { q: "พันธะเคมีชนิดใดเกี่ยวข้องกับ 'เวเลนซ์อิเล็กตรอน' ของคู่อะตอม?", options: ["พันธะโควาเลนต์เท่านั้น", "พันธะไอออนิกเท่านั้น", "ทั้งพันธะโควาเลนต์และไอออนิก", "พันธะไฮโดรเจน"], answerIndex: 2, hint: "การสร้างพันธะทุกชนิดเกี่ยวข้องกับอิเล็กตรอนวงนอกสุด" },
+                    { q: "สารชีวโมเลกุลประเภทใดมีสัดส่วนน้อยที่สุดในร่างกายมนุษย์ (ประมาณ 5%)?", options: ["โปรตีน", "ลิพิด", "น้ำ", "คาร์โบไฮเดรต"], answerIndex: 3, hint: "ใช้เป็นพลังงานหลักแต่สะสมไว้น้อย" },
+                    { q: "หากร่างกายได้รับธาตุบางชนิดที่ต้องการในปริมาณเล็กน้อยไม่เพียงพอ จะเกิดผลอย่างไร?", options: ["ไม่เกิดผลใดๆ เพราะต้องการน้อย", "เซลล์จะสร้างธาตุนั้นขึ้นมาทดแทน", "อาจทำให้การทำงานของอวัยวะต่างๆ ผิดปกติได้", "ร่างกายจะหยุดการเจริญเติบโตทันที"], answerIndex: 2, hint: "แม้น้อยนิดแต่ก็สำคัญต่อสมดุล" }
+                ]
+            },
+            
+            // Difficulty Settings
+            difficulties: {
+                easy: { time: 90, hint: true, multiplier: 1, name: "Easy", optionsCount: 2 }, 
+                medium: { time: 60, hint: false, multiplier: 1.2, name: "Medium", optionsCount: 4 },
+                hard: { time: 30, hint: false, multiplier: 2.0, name: "Hard", optionsCount: 4 }
+            }
+        };
+
+        let gameState = {
+            scene: 'start', // start, set, difficulty, game, summary
+            selectedSet: 1,
+            difficulty: 'medium',
+            questions: [],
+            currentQuestionIndex: 0,
+            score: 0, // XP
+            combo: 0,
+            maxCombo: 0,
+            correctCount: 0,
+            wrongCount: 0,
+            startTime: null,
+            totalTime: 0,
+            timeLeft: 0,
+            timerInterval: null,
+            isTransitioning: false,
+            currentOptionsMapping: [] // Map on-screen choice (1-4) to original array index
+        };
+
+        let handActionState = {
+            currentGesture: -1,
+            holdTime: 0,
+            requiredHoldTime: 1.5, // seconds
+            inSafeZone: true
+        };
+
+        const ui = {
+            screens: {
+                start: document.getElementById('screen-start'),
+                set: document.getElementById('screen-set'),
+                difficulty: document.getElementById('screen-difficulty'),
+                game: document.getElementById('screen-game'),
+                summary: document.getElementById('screen-summary')
+            },
+            dash: document.getElementById('top-dashboard'),
+            dashScore: document.getElementById('dash-score'),
+            dashCombo: document.getElementById('dash-combo'),
+            dashTimer: document.getElementById('dash-timer'),
+            dashDiff: document.getElementById('dash-diff'),
+            
+            qNum: document.getElementById('current-q-num'),
+            qText: document.getElementById('question-text'),
+            hintBtn: document.getElementById('game-hint-btn'),
+            hintText: document.getElementById('hint-text'),
+            optionsContainer: document.getElementById('options-container'),
+            
+            safeZone: document.getElementById('safe-zone'),
+            handCursor: document.getElementById('hand-cursor'),
+            timerRing: document.getElementById('hand-timer-ring')
+        };
+
+        const sfx = {
+            synth: null, membrane: null,
+            initialized: false,
+            init() {
+                if(this.initialized) return;
+                this.synth = new Tone.PolySynth(Tone.Synth).toDestination();
+                this.membrane = new Tone.MembraneSynth().toDestination();
+                this.synth.volume.value = -10;
+                this.membrane.volume.value = -10;
+                this.initialized = true;
+            },
+            playCorrect() {
+                if(!this.initialized) return;
+                const now = Tone.now();
+                this.synth.triggerAttackRelease(["C5", "E5", "G5"], "8n", now);
+            },
+            playWrong() {
+                if(!this.initialized) return;
+                this.membrane.triggerAttackRelease("C2", "8n");
+            },
+            playClick() {
+                if(!this.initialized) return;
+                this.synth.triggerAttackRelease("G4", "32n");
+            }
+        };
+
+        function initSound() {
+            Tone.start();
+            sfx.init();
+        }
+
+        const videoElement = document.getElementById('input_video');
+        const canvasBg = document.getElementById('canvas-bg');
+        const ctxBg = canvasBg.getContext('2d');
+        
+        let lastTimestamp = 0;
+
+        function setupCamera() {
+            const hands = new Hands({locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }});
+            
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.6,
+                minTrackingConfidence: 0.6
+            });
+            
+            hands.onResults(onResults);
+            
+            const camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 640,
+                height: 480
+            });
+            
+            camera.start()
+            .then(() => {
+                document.getElementById('camera-loading').classList.add('hidden');
+                resizeCanvas();
+                window.addEventListener('resize', resizeCanvas);
+            })
+            .catch((err) => {
+                console.error(err);
+                document.getElementById('camera-loading').classList.add('hidden');
+                document.getElementById('camera-error').classList.remove('hidden');
+            });
+        }
+
+        function resizeCanvas() {
+            canvasBg.width = window.innerWidth;
+            canvasBg.height = window.innerHeight;
+        }
+
+        function onResults(results) {
+            ctxBg.save();
+            ctxBg.clearRect(0, 0, canvasBg.width, canvasBg.height);
+            ctxBg.translate(canvasBg.width, 0);
+            ctxBg.scale(-1, 1);
+            ctxBg.drawImage(results.image, 0, 0, canvasBg.width, canvasBg.height);
+            ctxBg.restore();
+
+            let detectedGesture = -1;
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Draw cursor
+                const handX = (1 - landmarks[9].x) * window.innerWidth; // Flip X
+                const handY = landmarks[9].y * window.innerHeight;
+                
+                ui.handCursor.style.display = 'block';
+                ui.handCursor.style.left = `${handX}px`;
+                ui.handCursor.style.top = `${handY}px`;
+
+                // Safe Zone Check (If wrist or palm is in lower 20% of screen)
+                if (landmarks[0].y > 0.8 || handY > window.innerHeight - 120) {
+                    handActionState.inSafeZone = true;
+                    ui.safeZone.classList.add('active');
+                    ui.handCursor.style.borderColor = '#4ade80';
+                } else {
+                    handActionState.inSafeZone = false;
+                    ui.safeZone.classList.remove('active');
+                    ui.handCursor.style.borderColor = 'white';
+                }
+
+                if (!handActionState.inSafeZone && !gameState.isTransitioning) {
+                    detectedGesture = countFingers(landmarks);
+                }
+            } else {
+                ui.handCursor.style.display = 'none';
+                handActionState.inSafeZone = true;
+            }
+
+            processGesture(detectedGesture);
+        }
+
+        function countFingers(landmarks) {
+            let count = 0;
+            const tips = [8, 12, 16, 20]; // Index, Middle, Ring, Pinky
+            const pips = [6, 10, 14, 18];
+            
+            // Check fingers (excluding thumb for simpler 1-4 logic)
+            for (let i = 0; i < 4; i++) {
+                if (landmarks[tips[i]].y < landmarks[pips[i]].y) count++;
+            }
+            
+            // If all fingers down, check if thumb is also mostly down = Fist (0)
+            if (count === 0) return 0;
+            return count; // 1 to 4
+        }
+
+        function processGesture(gesture) {
+            const now = Date.now();
+            if (lastTimestamp === 0) lastTimestamp = now;
+            const dt = (now - lastTimestamp) / 1000;
+            lastTimestamp = now;
+
+            if (gesture !== -1 && gesture === handActionState.currentGesture) {
+                handActionState.holdTime += dt;
+                let pct = Math.min((handActionState.holdTime / handActionState.requiredHoldTime) * 100, 100);
+                
+                // Update specific progress bars
+                updateUIProgressBar(gesture, pct);
+                
+                if (handActionState.holdTime >= handActionState.requiredHoldTime) {
+                    executeGestureAction(gesture);
+                    resetHandAction();
+                }
+            } else {
+                resetHandAction();
+                handActionState.currentGesture = gesture;
+            }
+        }
+
+        function resetHandAction() {
+            handActionState.holdTime = 0;
+            ui.timerRing.style.width = '0%';
+            document.querySelectorAll('.hold-progress-bar').forEach(el => el.style.width = '0%');
+            document.querySelectorAll('.option-card, .game-option').forEach(el => el.classList.remove('active-glow'));
+        }
+
+        function updateUIProgressBar(gesture, pct) {
+            ui.timerRing.style.width = `${pct}%`;
+            
+            if (gameState.scene === 'set' && gesture >= 1 && gesture <= 4) {
+                const el = document.getElementById(`prog-set-${gesture}`);
+                if(el) el.style.width = `${pct}%`;
+                document.getElementById(`set-${gesture}`).classList.add('active-glow');
+            }
+            else if (gameState.scene === 'difficulty' && gesture >= 1 && gesture <= 3) {
+                const el = document.getElementById(`prog-diff-${gesture}`);
+                if(el) el.style.width = `${pct}%`;
+                document.getElementById(`diff-${gesture}`).classList.add('active-glow');
+            }
+            else if (gameState.scene === 'game' && gesture >= 1 && gesture <= 4) {
+                const optEl = document.getElementById(`opt-${gesture}`);
+                if (optEl) {
+                    const prog = optEl.querySelector('.hold-progress-bar');
+                    if (prog) prog.style.width = `${pct}%`;
+                    optEl.classList.add('active-glow');
+                }
+            }
+        }
+
+        function executeGestureAction(gesture) {
+            sfx.playClick();
+            
+            if (gameState.scene === 'start' && gesture === 0) {
+                initSound();
+                changeScreen('set');
+            }
+            else if (gameState.scene === 'set' && gesture >= 1 && gesture <= 4) {
+                selectSet(gesture);
+            }
+            else if (gameState.scene === 'difficulty' && gesture >= 1 && gesture <= 3) {
+                const diffMap = {1: 'easy', 2: 'medium', 3: 'hard'};
+                selectDiff(diffMap[gesture]);
+            }
+            else if (gameState.scene === 'game' && gesture >= 1 && gesture <= 4) {
+                // Ensure option exists
+                const validOptionsCount = document.querySelectorAll('.game-option').length;
+                if (gesture <= validOptionsCount) {
+                    selectAnswer(gesture - 1); // Index 0-based
+                }
+            }
+        }
+
+        function changeScreen(newScene) {
+            gameState.isTransitioning = true;
+            Object.values(ui.screens).forEach(screen => {
+                if(screen) screen.classList.add('hidden');
+            });
+            
+            gameState.scene = newScene;
+            if(ui.screens[newScene]) ui.screens[newScene].classList.remove('hidden');
+            
+            // Dashboard toggle
+            if (newScene === 'game') {
+                ui.dash.classList.remove('hidden');
+                ui.safeZone.style.display = 'flex';
+            } else if (newScene === 'summary') {
+                ui.dash.classList.add('hidden');
+                ui.safeZone.style.display = 'none';
+            } else {
+                ui.dash.classList.add('hidden');
+                ui.safeZone.style.display = 'flex';
+            }
+            
+            setTimeout(() => { gameState.isTransitioning = false; }, 500);
+        }
+
+        function selectSet(setNum) {
+            sfx.playClick();
+            gameState.selectedSet = setNum;
+            changeScreen('difficulty');
+        }
+
+        function selectDiff(diffStr) {
+            sfx.playClick();
+            gameState.difficulty = diffStr;
+            startGame();
+        }
+
+        function startGame() {
+            let config = GAME_CONFIG.difficulties[gameState.difficulty];
+            let rawQuestions = GAME_CONFIG.questionSets[gameState.selectedSet];
+            
+            // Shuffle questions
+            gameState.questions = [...rawQuestions].sort(() => Math.random() - 0.5).slice(0, GAME_CONFIG.totalQuestions);
+            
+            gameState.currentQuestionIndex = 0;
+            gameState.score = 0;
+            gameState.combo = 0;
+            gameState.maxCombo = 0;
+            gameState.correctCount = 0;
+            gameState.wrongCount = 0;
+            gameState.startTime = Date.now();
+            
+            ui.dashDiff.innerText = config.name;
+            ui.dashDiff.className = `font-bold ${gameState.difficulty === 'easy' ? 'text-green-300' : gameState.difficulty === 'medium' ? 'text-yellow-300' : 'text-red-300'}`;
+            
+            updateDash();
+            changeScreen('game');
+            loadQuestion();
+        }
+
+        function loadQuestion() {
+            if (gameState.currentQuestionIndex >= gameState.questions.length) {
+                endGame();
+                return;
+            }
+
+            const q = gameState.questions[gameState.currentQuestionIndex];
+            const config = GAME_CONFIG.difficulties[gameState.difficulty];
+            
+            ui.qNum.innerText = gameState.currentQuestionIndex + 1;
+            ui.qText.innerText = q.q;
+            
+            // Hint System
+            if (config.hint && q.hint) {
+                ui.hintBtn.classList.remove('hidden');
+                ui.hintText.innerText = `💡 ${q.hint}`;
+                ui.hintText.classList.remove('hidden');
+            } else {
+                ui.hintBtn.classList.add('hidden');
+                ui.hintText.classList.add('hidden');
+            }
+
+            // Options Processing (Easy = 2 choices, Med/Hard = 4 choices)
+            ui.optionsContainer.innerHTML = '';
+            gameState.currentOptionsMapping = [];
+            
+            let optionsToRender = [];
+            if (config.optionsCount === 2) {
+                // Pick correct + 1 random wrong
+                let correctOpt = { text: q.options[q.answerIndex], originalIndex: q.answerIndex };
+                let wrongIndices = [0,1,2,3].filter(i => i !== q.answerIndex);
+                let randWrongIdx = wrongIndices[Math.floor(Math.random() * wrongIndices.length)];
+                let wrongOpt = { text: q.options[randWrongIdx], originalIndex: randWrongIdx };
+                
+                optionsToRender = [correctOpt, wrongOpt];
+            } else {
+                // All 4
+                optionsToRender = q.options.map((text, i) => ({ text, originalIndex: i }));
+            }
+            
+            // Randomize position on screen
+            optionsToRender.sort(() => Math.random() - 0.5);
+            gameState.currentOptionsMapping = optionsToRender.map(opt => opt.originalIndex);
+
+            // Render Options
+            const colors = ['blue', 'green', 'yellow', 'red'];
+            optionsToRender.forEach((opt, index) => {
+                const color = colors[index];
+                const fingerNum = index + 1;
+                
+                const btn = document.createElement('div');
+                btn.className = `game-option glass p-4 md:p-6 rounded-2xl cursor-pointer hover:bg-white/10 flex flex-col justify-center items-center border-2 border-transparent transition relative`;
+                btn.id = `opt-${fingerNum}`;
+                btn.onclick = () => selectAnswer(index);
+                
+                btn.innerHTML = `
+                    <div class="absolute top-2 left-2 text-${color}-400 font-bold opacity-50"><i class="fa-solid fa-hand"></i> ${fingerNum}</div>
+                    <div class="text-xl md:text-2xl font-bold mt-2 text-white">${opt.text}</div>
+                    <div class="hold-progress-container mt-4"><div class="hold-progress-bar"></div></div>
+                `;
+                ui.optionsContainer.appendChild(btn);
+            });
+
+            // Start Timer
+            gameState.timeLeft = config.time;
+            updateTimerDisplay();
+            clearInterval(gameState.timerInterval);
+            gameState.timerInterval = setInterval(() => {
+                gameState.timeLeft--;
+                updateTimerDisplay();
+                if (gameState.timeLeft <= 0) {
+                    clearInterval(gameState.timerInterval);
+                    handleTimeOut();
+                }
+            }, 1000);
+        }
+
+        function selectAnswer(screenIndex) {
+            if (gameState.isTransitioning) return;
+            gameState.isTransitioning = true;
+            clearInterval(gameState.timerInterval);
+
+            const q = gameState.questions[gameState.currentQuestionIndex];
+            const selectedOriginalIndex = gameState.currentOptionsMapping[screenIndex];
+            const isCorrect = selectedOriginalIndex === q.answerIndex;
+
+            const selectedBtn = document.getElementById(`opt-${screenIndex + 1}`);
+            
+            // Find correct button on screen
+            let correctScreenIndex = gameState.currentOptionsMapping.indexOf(q.answerIndex);
+            const correctBtn = document.getElementById(`opt-${correctScreenIndex + 1}`);
+
+            if (isCorrect) {
+                sfx.playCorrect();
+                selectedBtn.classList.add('correct-ans');
+                gameState.correctCount++;
+                gameState.combo++;
+                if (gameState.combo > gameState.maxCombo) gameState.maxCombo = gameState.combo;
+                
+                // Gamification Math
+                const config = GAME_CONFIG.difficulties[gameState.difficulty];
+                const timeBonus = Math.floor(gameState.timeLeft / 2);
+                const comboBonus = gameState.combo * 10;
+                const points = Math.floor((100 + timeBonus + comboBonus) * config.multiplier);
+                gameState.score += points;
+                
+                showFloatingText(`+${points} XP`, selectedBtn);
+            } else {
+                sfx.playWrong();
+                selectedBtn.classList.add('wrong-ans');
+                correctBtn.classList.add('correct-ans');
+                gameState.wrongCount++;
+                gameState.combo = 0;
+                showFloatingText('Miss!', selectedBtn, 'text-red-400');
+            }
+
+            updateDash();
+
+            setTimeout(() => {
+                gameState.currentQuestionIndex++;
+                gameState.isTransitioning = false;
+                loadQuestion();
+            }, 2000);
+        }
+
+        function handleTimeOut() {
+            gameState.isTransitioning = true;
+            sfx.playWrong();
+            gameState.combo = 0;
+            gameState.wrongCount++;
+            
+            const q = gameState.questions[gameState.currentQuestionIndex];
+            let correctScreenIndex = gameState.currentOptionsMapping.indexOf(q.answerIndex);
+            const correctBtn = document.getElementById(`opt-${correctScreenIndex + 1}`);
+            if (correctBtn) correctBtn.classList.add('correct-ans');
+            
+            updateDash();
+            
+            setTimeout(() => {
+                gameState.currentQuestionIndex++;
+                gameState.isTransitioning = false;
+                loadQuestion();
+            }, 2000);
+        }
+
+        function updateDash() {
+            ui.dashScore.innerText = gameState.score;
+            ui.dashCombo.innerText = `x${gameState.combo}`;
+            if (gameState.combo > 2) {
+                ui.dashCombo.classList.add('text-orange-400', 'animate-pulse');
+            } else {
+                ui.dashCombo.classList.remove('text-orange-400', 'animate-pulse');
+                ui.dashCombo.classList.add('text-gray-300');
+            }
+        }
+
+        function updateTimerDisplay() {
+            ui.dashTimer.innerText = gameState.timeLeft;
+            if (gameState.timeLeft <= 10) ui.dashTimer.classList.add('text-red-500');
+            else ui.dashTimer.classList.remove('text-red-500');
+        }
+
+        function showFloatingText(text, parentEl, colorClass = 'text-green-400') {
+            const rect = parentEl.getBoundingClientRect();
+            const el = document.createElement('div');
+            el.className = `absolute font-black text-2xl ${colorClass} drop-shadow-lg z-50 pointer-events-none`;
+            el.innerText = text;
+            el.style.left = `${rect.left + rect.width/2}px`;
+            el.style.top = `${rect.top}px`;
+            el.style.transform = 'translate(-50%, -50%)';
+            el.style.transition = 'all 1s ease-out';
+            document.body.appendChild(el);
+            
+            setTimeout(() => {
+                el.style.top = `${rect.top - 50}px`;
+                el.style.opacity = 0;
+            }, 50);
+            setTimeout(() => el.remove(), 1000);
+        }
+
+        function endGame() {
+            gameState.totalTime = Math.floor((Date.now() - gameState.startTime) / 1000);
+            
+            document.getElementById('sum-xp').innerText = gameState.score;
+            document.getElementById('sum-combo').innerText = gameState.maxCombo;
+            document.getElementById('sum-time').innerText = `${gameState.totalTime}s`;
+            document.getElementById('sum-correct').innerText = gameState.correctCount;
+            document.getElementById('sum-wrong').innerText = gameState.wrongCount;
+            
+            const acc = Math.round((gameState.correctCount / GAME_CONFIG.totalQuestions) * 100);
+            document.getElementById('sum-acc').innerText = `${acc}%`;
+
+            // Badge System
+            const badgesList = document.getElementById('badges-list');
+            badgesList.innerHTML = '';
+            
+            const addBadge = (icon, color, text) => {
+                badgesList.innerHTML += `
+                    <div class="glass p-3 rounded-xl flex flex-col items-center bg-${color}-900/30 border border-${color}-500/50">
+                        <i class="fa-solid ${icon} text-3xl text-${color}-400 mb-1"></i>
+                        <span class="text-xs font-bold text-white">${text}</span>
+                    </div>`;
+            };
+
+            if (acc === 100) addBadge('fa-crown', 'yellow', 'Perfect Score!');
+            if (acc >= 80) addBadge('fa-medal', 'blue', 'ยอดเยี่ยม');
+            if (gameState.maxCombo >= 5) addBadge('fa-fire', 'orange', 'Combo Master');
+            if (gameState.totalTime < 180) addBadge('fa-bolt', 'green', 'Speed Runner');
+            if (gameState.difficulty === 'hard') addBadge('fa-skull', 'red', 'Hardcore');
+
+            changeScreen('summary');
+        }
+
+        function downloadSummary() {
+            const card = document.getElementById('summary-card');
+            const btnContainer = card.querySelector('.flex.flex-col.md\\:flex-row');
+            
+            // Hide buttons temporarily
+            btnContainer.style.display = 'none';
+            
+            html2canvas(card, {
+                backgroundColor: '#0f2027', // Match theme
+                scale: 2 // High res
+            }).then(canvas => {
+                const link = document.createElement('a');
+                link.download = `Biology_Result_${new Date().getTime()}.png`;
+                link.href = canvas.toDataURL();
+                link.click();
+                
+                // Show buttons again
+                btnContainer.style.display = 'flex';
+            });
+        }
+
+        // Initialize App
+        window.onload = () => {
+            document.getElementById('title-text').innerText = GAME_CONFIG.topic;
+            document.getElementById('topic-badge').innerText = `${GAME_CONFIG.subject} | ${GAME_CONFIG.grade}`;
+            document.getElementById('desc-text').innerText = GAME_CONFIG.description;
+            document.getElementById('summary-subtitle').innerText = GAME_CONFIG.topic;
+            
+            setupCamera();
+            
+            // Request animation frame loop for precise hand timing logic
+            function loop() {
+                requestAnimationFrame(loop);
+            }
+            loop();
+        };
+
+    </script>
+</body>
+</html>
